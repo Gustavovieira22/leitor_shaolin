@@ -31,6 +31,7 @@ Leitor Shaolin/
 ├── bolhas.py                # Passo 2: detecção e medição das bolhas
 ├── teste_bolhas.py          # teste do Passo 2 em todas as páginas
 ├── planilha.py              # Passo 3: integração e geração do Excel
+├── debug_imagens.py         # organização das pastas e nomes das imagens
 ├── requirements.txt
 └── README.md
 ```
@@ -87,9 +88,19 @@ python teste_bolhas.py "entrada\meu_arquivo.pdf"
 python bolhas.py "entrada\meu_arquivo.pdf" 1
 ```
 
-As imagens de conferência são gravadas em `saida/debug/`. A planilha final é
-gravada em `saida/resultado.xlsx`. Feche o arquivo no Excel antes de executar
-novamente, pois o Windows bloqueia a substituição de arquivos abertos.
+As imagens de conferência são gravadas em uma pasta própria por leitura:
+
+```text
+saida/debug/<nome_do_pdf>_<AAAA-MM-DD>/
+saida/debug/<nome_do_pdf>_<AAAA-MM-DD>_2/   # mesma leitura repetida no dia
+```
+
+Dentro dela, cada imagem usa a inscrição lida no QR e o número da página, por
+exemplo `CAN-467424-PUCGO_pagina_001.png`. Quando o QR não é lido, o nome fica
+`SEM-QR_pagina_001.png`. As pastas são criadas automaticamente e nunca
+sobrescrevem uma leitura anterior. A planilha final é gravada em
+`saida/resultado.xlsx`. Feche o arquivo no Excel antes de executar novamente,
+pois o Windows bloqueia a substituição de arquivos abertos.
 
 ## Formato da planilha
 
@@ -129,13 +140,13 @@ Excel com `*` nas questões que não puderam ser lidas.
 | 2. Detecção e medição das bolhas | `bolhas.py`, `teste_bolhas.py` | Funcionando |
 | 3. Integração e planilha Excel | `planilha.py` | Funcionando |
 
-Validação feita com o PDF de exemplo `entrada/cartão qrcode.pdf` (4 páginas):
+Validação feita com o PDF de exemplo `entrada/PROVAS TESTE.pdf` (11 páginas):
 
 ```text
-Páginas processadas: 4
-Páginas com 200 bolhas: 4
+Páginas processadas: 11
+Páginas com 200 bolhas: 11
 Páginas com falha: 0
-Status no Excel: 4 OK, 0 REVISAR
+Status no Excel: 11 OK, 0 REVISAR
 ```
 
 O `teste_bolhas.py` valida todas as páginas sem gabarito fixo: confere a

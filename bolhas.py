@@ -18,12 +18,18 @@ Uso:
 
 import math
 import sys
-import unicodedata
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pymupdf
+
+from debug_imagens import (
+    PASTA_DEBUG,
+    criar_pasta_debug,
+    nome_imagem_debug,
+    nome_seguro,
+)
 
 # ---------------------------------------------------------------------------
 # Parâmetros calibrados para este cartão a 300 DPI
@@ -47,7 +53,6 @@ DISTANCIA_MINIMA = 35
 PARAM2_HOUGH = 22
 
 PASTA_RAIZ = Path(__file__).resolve().parent
-PASTA_DEBUG = PASTA_RAIZ / "saida" / "debug"
 
 
 # ---------------------------------------------------------------------------
@@ -114,22 +119,6 @@ def _completar_grade(valores, quantidade, limite_min, limite_max):
             break
 
     return valores
-
-
-def nome_seguro(texto):
-    """Converte um nome para ASCII, sem acentos, espaços ou pontuação."""
-    sem_acento = (
-        unicodedata.normalize("NFKD", texto)
-        .encode("ascii", "ignore")
-        .decode("ascii")
-    )
-    nome = "".join(
-        caractere if (caractere.isalnum() or caractere in "-_") else "_"
-        for caractere in sem_acento
-    )
-    while "__" in nome:
-        nome = nome.replace("__", "_")
-    return nome.strip("_") or "pagina"
 
 
 # ---------------------------------------------------------------------------
@@ -494,16 +483,38 @@ def desenhar_debug(imagem_cinza, bolhas, inicio_respostas, qr, caminho_saida):
     return caminho_saida
 
 
-def analisar_pagina(caminho_pdf, numero_pagina, dpi=DPI, salvar_debug=True):
+def analisar_pagina(
+    caminho_pdf,
+    numero_pagina,
+    dpi=DPI,
+    salvar_debug=True,
+    pasta_debug=None,
+    inscricao=None,
+):
     """Executa a leitura completa de uma página e devolve os resultados.
 
     Retorno (dicionário):
         arquivo, pagina, resultados (40 questões), bolhas, raio,
-        angulo_medido, angulo_corrigido, inicio_respostas, qr, imagem_debug.
+        angulo_medido, angulo_corrigido, inicio_respostas, qr, inscricao,
+        imagem_debug.
+
+    pasta_debug deve ser criada uma vez por PDF com criar_pasta_debug(); se
+    não for informada, uma pasta própria é criada para esta página. inscricao
+    é o texto do QR já lido pelo chamador; quando ausente, é lido aqui apenas
+    para nomear a imagem de conferência.
     """
     imagem_rgb = renderizar_pagina(caminho_pdf, numero_pagina, dpi=dpi)
     imagem_cinza = cv2.cvtColor(imagem_rgb, cv2.COLOR_RGB2GRAY)
     del imagem_rgb
+
+    texto_inscricao = inscricao
+    if salvar_debug and texto_inscricao is None:
+        try:
+            from main import ler_qr
+
+            texto_inscricao = ler_qr(imagem_cinza)
+        except Exception:
+            texto_inscricao = None
 
     # 1) Referências de alinhamento: linha do cabeçalho (preferida, por ser
     #    longa) e QR Code (reserva e marcação visual).
@@ -530,20 +541,20 @@ def analisar_pagina(caminho_pdf, numero_pagina, dpi=DPI, salvar_debug=True):
 
     resultados = _montar_resultados(bolhas)
 
-    # 3) Imagem de conferência, com nome de arquivo sem acentos.
+    # 3) Imagem de conferência dentro da pasta exclusiva desta leitura do PDF,
+    #    com a inscrição do QR e o número da página no nome.
     qr_debug = localizar_qr(imagem_cinza)
     caminho_debug = None
     if salvar_debug:
-        nome_arquivo = (
-            f"{nome_seguro(Path(caminho_pdf).stem)}"
-            f"_pagina_{numero_pagina:03d}_bolhas.png"
-        )
+        if pasta_debug is None:
+            pasta_debug = criar_pasta_debug(caminho_pdf)
+        nome_arquivo = nome_imagem_debug(texto_inscricao, numero_pagina)
         caminho_debug = desenhar_debug(
             imagem_cinza,
             bolhas,
             inicio_respostas,
             qr_debug,
-            PASTA_DEBUG / nome_arquivo,
+            Path(pasta_debug) / nome_arquivo,
         )
 
     return {
@@ -556,6 +567,7 @@ def analisar_pagina(caminho_pdf, numero_pagina, dpi=DPI, salvar_debug=True):
         "angulo_medido": angulo if angulo is not None else 0.0,
         "inicio_respostas": inicio_respostas,
         "qr": qr_debug,
+        "inscricao": texto_inscricao,
         "imagem_debug": caminho_debug,
     }
 
@@ -588,13 +600,20 @@ def main():
             return
         caminho_pdf = pdfs[0]
 
+    pasta_debug = criar_pasta_debug(caminho_pdf)
     try:
-        info = analisar_pagina(caminho_pdf, numero_pagina)
+        info = analisar_pagina(
+            caminho_pdf, numero_pagina, pasta_debug=pasta_debug
+        )
     except Exception as erro:
         print(f"Erro ao processar {caminho_pdf.name}: {erro}")
         return
 
     print(f"Arquivo: {info['arquivo']} | página {info['pagina']}")
+    if info["inscricao"]:
+        print(f"Inscrição (QR): {info['inscricao']}")
+    else:
+        print("Inscrição (QR): NÃO LIDA")
     print(
         f"Inclinação medida: {info['angulo_medido']:.2f}° | "
         f"corrigida: {info['angulo_corrigido']:.2f}°"

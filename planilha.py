@@ -21,6 +21,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 import bolhas
+from debug_imagens import criar_pasta_debug
 from main import ler_qr as ler_qr_do_main
 
 # ---------------------------------------------------------------------------
@@ -77,8 +78,12 @@ def ler_qr_da_pagina(caminho_pdf, numero_pagina):
     return ler_qr_do_main(imagem_cinza)
 
 
-def processar_pagina(caminho_pdf, numero_pagina):
-    """Lê o QR e as bolhas de uma página e devolve uma linha do Excel."""
+def processar_pagina(caminho_pdf, numero_pagina, pasta_debug=None):
+    """Lê o QR e as bolhas de uma página e devolve uma linha do Excel.
+
+    pasta_debug deve ser a pasta exclusiva do PDF, criada uma vez em main();
+    quando não é informada, bolhas.analisar_pagina cria uma pasta própria.
+    """
     inscricao = None
     try:
         inscricao = ler_qr_da_pagina(caminho_pdf, numero_pagina)
@@ -88,8 +93,14 @@ def processar_pagina(caminho_pdf, numero_pagina):
     respostas = ["*"] * TOTAL_QUESTOES
     quantidade_bolhas = 0
     try:
-        info = bolhas.analisar_pagina(caminho_pdf, numero_pagina)
+        info = bolhas.analisar_pagina(
+            caminho_pdf,
+            numero_pagina,
+            pasta_debug=pasta_debug,
+            inscricao=inscricao,
+        )
         quantidade_bolhas = len(info["bolhas"])
+        inscricao = inscricao or info.get("inscricao")
 
         # Usa o número da questão como posição, mantendo sempre Q1..Q40.
         for item in info["resultados"]:
@@ -190,9 +201,14 @@ def main():
             print(f"  ERRO: não foi possível abrir o PDF: {erro}")
             continue
 
+        pasta_debug = criar_pasta_debug(caminho_pdf)
+        print(f"  Imagens de debug: {pasta_debug}")
+
         for numero_pagina in range(1, total_paginas + 1):
             try:
-                linha = processar_pagina(caminho_pdf, numero_pagina)
+                linha = processar_pagina(
+                    caminho_pdf, numero_pagina, pasta_debug=pasta_debug
+                )
             except Exception as erro:
                 # Uma página com problema não interrompe as demais.
                 print(f"  ERRO: página {numero_pagina}: {erro}")

@@ -2,7 +2,8 @@
 Script de teste do módulo bolhas.py (Passo 2 do leitor-shaolin).
 
 Processa TODAS as páginas do PDF de entrada e, para cada uma:
-  - gera a imagem de debug em saida/debug/, com nome sem acentos;
+  - gera a imagem de debug em uma subpasta de saida/debug/, com a inscrição
+    do QR e o número da página no nome;
   - imprime, para as questões 1 a 40, a letra com maior percentual e o valor;
   - avisa quando o número de bolhas detectadas não é 200.
 
@@ -21,6 +22,7 @@ import numpy as np
 import pymupdf
 
 import bolhas
+from debug_imagens import criar_pasta_debug
 
 PASTA_RAIZ = Path(__file__).resolve().parent
 PASTA_ENTRADA = PASTA_RAIZ / "entrada"
@@ -130,6 +132,9 @@ def main():
     total_paginas = contar_paginas(caminho_pdf)
     print(f"Testando: {caminho_pdf.name} | {total_paginas} página(s)")
 
+    pasta_debug = criar_pasta_debug(caminho_pdf)
+    print(f"Imagens de debug: {pasta_debug}")
+
     paginas_com_200 = 0
     paginas_falhas = []
 
@@ -139,7 +144,9 @@ def main():
         print("=" * 72)
 
         try:
-            info = bolhas.analisar_pagina(caminho_pdf, pagina)
+            info = bolhas.analisar_pagina(
+                caminho_pdf, pagina, pasta_debug=pasta_debug
+            )
         except Exception as erro:
             print(f"FALHOU: {type(erro).__name__}: {erro}")
             paginas_falhas.append((pagina, str(erro)))
