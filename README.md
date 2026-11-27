@@ -1,8 +1,8 @@
 # Leitor Shaolin
 
 Leitor de cartões-resposta em PDF: identifica a inscrição pelo QR Code, mede
-as bolhas preenchidas e gera uma planilha Excel com as respostas de cada
-página.
+as bolhas preenchidas e gera uma planilha Excel por PDF, com as respostas de
+cada página.
 
 ## O que o projeto faz
 
@@ -26,7 +26,7 @@ Leitor Shaolin/
 ├── entrada/                 # PDFs que serão processados
 ├── saida/
 │   ├── debug/               # imagens de conferência geradas
-│   └── resultado.xlsx       # planilha final
+│   └── <nome_do_pdf>_<AAAA-MM-DD>.xlsx  # uma planilha por PDF lido
 ├── main.py                  # Passo 1: leitura do QR Code
 ├── bolhas.py                # Passo 2: detecção e medição das bolhas
 ├── teste_bolhas.py          # teste do Passo 2 em todas as páginas
@@ -98,13 +98,26 @@ saida/debug/<nome_do_pdf>_<AAAA-MM-DD>_2/   # mesma leitura repetida no dia
 Dentro dela, cada imagem usa a inscrição lida no QR e o número da página, por
 exemplo `CAN-467424-PUCGO_pagina_001.png`. Quando o QR não é lido, o nome fica
 `SEM-QR_pagina_001.png`. As pastas são criadas automaticamente e nunca
-sobrescrevem uma leitura anterior. A planilha final é gravada em
-`saida/resultado.xlsx`. Feche o arquivo no Excel antes de executar novamente,
-pois o Windows bloqueia a substituição de arquivos abertos.
+sobrescrevem uma leitura anterior.
+
+A planilha final é gerada por PDF, em:
+
+```text
+saida/<nome_do_pdf>_<AAAA-MM-DD>.xlsx
+```
+
+Por exemplo, `entrada/PROVAS TESTE.pdf` gera
+`saida/PROVAS_TESTE_2026-11-27.xlsx`. O nome do PDF passa pela mesma
+normalização das imagens (sem acentos; espaços e pontuação viram `_`). Se
+houver vários PDFs em `entrada/`, cada um gera sua própria planilha. Executar
+o mesmo PDF novamente no mesmo dia substitui a planilha daquele PDF; feche o
+arquivo no Excel antes de executar novamente, pois o Windows bloqueia a
+substituição de arquivos abertos.
 
 ## Formato da planilha
 
-O arquivo `saida/resultado.xlsx` tem uma linha por página processada:
+O arquivo `saida/<nome_do_pdf>_<AAAA-MM-DD>.xlsx` tem uma linha por página
+processada:
 
 | Coluna | Conteúdo |
 | --- | --- |

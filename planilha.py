@@ -5,13 +5,17 @@ Para cada página dos PDFs de entrada/:
   - lê a inscrição no QR Code com main.ler_qr;
   - mede as bolhas com bolhas.analisar_pagina;
   - classifica cada questão conforme LIMITE_MARCADA e LIMITE_VAZIA;
-  - grava uma linha em saida/resultado.xlsx.
+  - grava uma linha em saida/<nome_do_pdf>_<AAAA-MM-DD>.xlsx.
+
+Cada PDF gera sua própria planilha, nomeada com o nome do arquivo lido e a data
+do dia da execução.
 
 Uso:
     python planilha.py [caminho_do_pdf]
 """
 
 import sys
+from datetime import date
 from pathlib import Path
 
 import cv2
@@ -21,7 +25,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 import bolhas
-from debug_imagens import criar_pasta_debug
+from debug_imagens import criar_pasta_debug, nome_seguro
 from main import ler_qr as ler_qr_do_main
 
 # ---------------------------------------------------------------------------
@@ -36,7 +40,6 @@ TOTAL_QUESTOES = 40
 PASTA_RAIZ = Path(__file__).resolve().parent
 PASTA_ENTRADA = PASTA_RAIZ / "entrada"
 PASTA_SAIDA = PASTA_RAIZ / "saida"
-ARQUIVO_EXCEL = PASTA_SAIDA / "resultado.xlsx"
 
 CABECALHO = (
     ["Inscrição"]
@@ -129,6 +132,28 @@ def processar_pagina(caminho_pdf, numero_pagina, pasta_debug=None):
     }
 
 
+def nome_planilha(caminho_pdf, data=None):
+    """Monta <nome_do_pdf>_<AAAA-MM-DD>.xlsx.
+
+    O nome do PDF passa pela mesma normalização usada nas imagens de debug.
+    `data` pode ser um date/datetime ou uma string já no formato AAAA-MM-DD;
+    quando não é informada, usa a data de hoje.
+    """
+    if data is None:
+        dia = date.today().isoformat()
+    elif hasattr(data, "strftime"):
+        dia = data.strftime("%Y-%m-%d")
+    else:
+        dia = str(data)
+
+    return f"{nome_seguro(Path(caminho_pdf).stem)}_{dia}.xlsx"
+
+
+def caminho_planilha(caminho_pdf, data=None):
+    """Devolve o caminho completo da planilha de um PDF."""
+    return PASTA_SAIDA / nome_planilha(caminho_pdf, data)
+
+
 def salvar_excel(linhas, caminho):
     """Grava uma linha por página no arquivo .xlsx."""
     PASTA_SAIDA.mkdir(parents=True, exist_ok=True)
@@ -190,8 +215,9 @@ def contar_paginas(caminho_pdf):
 
 
 def main():
-    """Processa todos os PDFs e gera saida/resultado.xlsx."""
-    linhas = []
+    """Processa todos os PDFs e gera uma planilha por PDF em saida/."""
+    total = 0
+    ok = 0
 
     for caminho_pdf in obter_pdfs():
         print(f"\nProcessando {caminho_pdf.name}")
@@ -204,6 +230,7 @@ def main():
         pasta_debug = criar_pasta_debug(caminho_pdf)
         print(f"  Imagens de debug: {pasta_debug}")
 
+        linhas = []
         for numero_pagina in range(1, total_paginas + 1):
             try:
                 linha = processar_pagina(
@@ -221,18 +248,24 @@ def main():
                 }
             linhas.append(linha)
 
-    if not linhas:
+        if not linhas:
+            print("  Nenhuma página processada.")
+            continue
+
+        caminho_excel = caminho_planilha(caminho_pdf)
+        try:
+            salvar_excel(linhas, caminho_excel)
+            print(f"\nPlanilha gerada: {caminho_excel}")
+        except Exception as erro:
+            print(f"\nERRO ao salvar a planilha: {erro}")
+
+        total += len(linhas)
+        ok += sum(1 for linha in linhas if linha["status"] == "OK")
+
+    if total == 0:
         print("\nResumo: 0 página(s) | OK: 0 | REVISAR: 0")
         return
 
-    try:
-        salvar_excel(linhas, ARQUIVO_EXCEL)
-        print(f"\nPlanilha gerada: {ARQUIVO_EXCEL}")
-    except Exception as erro:
-        print(f"\nERRO ao salvar a planilha: {erro}")
-
-    total = len(linhas)
-    ok = sum(1 for linha in linhas if linha["status"] == "OK")
     print(f"Resumo: {total} página(s) | OK: {ok} | REVISAR: {total - ok}")
 
 
