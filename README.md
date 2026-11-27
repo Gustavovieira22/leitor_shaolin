@@ -1,0 +1,161 @@
+# Leitor Shaolin
+
+Leitor de cartões-resposta em PDF: identifica a inscrição pelo QR Code, mede
+as bolhas preenchidas e gera uma planilha Excel com as respostas de cada
+página.
+
+## O que o projeto faz
+
+O fluxo de uma página é:
+
+```text
+PDF -> imagem a 300 DPI -> leitura do QR Code -> alinhamento da página
+    -> detecção das 200 bolhas -> percentual de preenchimento
+    -> classificação das 40 questões -> linha no Excel
+```
+
+O cartão suportado tem **4 blocos × 10 questões × 5 alternativas (A–E)**,
+totalizando 40 questões e 200 bolhas. A medição considera apenas o interior
+de cada bolha, descartando a borda impressa; uma bolha vazia fica próxima de
+0% e uma bolha pintada fica próxima de 100%.
+
+## Estrutura do projeto
+
+```text
+Leitor Shaolin/
+├── entrada/                 # PDFs que serão processados
+├── saida/
+│   ├── debug/               # imagens de conferência geradas
+│   └── resultado.xlsx       # planilha final
+├── main.py                  # Passo 1: leitura do QR Code
+├── bolhas.py                # Passo 2: detecção e medição das bolhas
+├── teste_bolhas.py          # teste do Passo 2 em todas as páginas
+├── planilha.py              # Passo 3: integração e geração do Excel
+├── requirements.txt
+└── README.md
+```
+
+## Instalação
+
+Requisitos: Python 3.12 e as dependências de `requirements.txt`.
+
+No PowerShell, a partir da pasta do projeto:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Se a ativação do ambiente virtual estiver bloqueada pelo PowerShell, use o
+interpretador diretamente:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+O projeto usa principalmente `pymupdf`, `opencv-python`, `numpy`,
+`pyzbar` (reserva para a leitura do QR Code) e `openpyxl`. No Windows, o
+`pyzbar` pode exigir a DLL do zbar instalada; o OpenCV é tentado primeiro.
+
+## Como usar
+
+1. Coloque os PDFs na pasta `entrada/`.
+2. Execute o pipeline completo para gerar o Excel:
+
+```powershell
+python planilha.py
+```
+
+Também é possível processar somente um PDF:
+
+```powershell
+python planilha.py "entrada\meu_arquivo.pdf"
+```
+
+Comandos das etapas separadas:
+
+```powershell
+# Passo 1: imprime a inscrição lida no QR Code de cada página
+python main.py
+
+# Passo 2: testa todas as páginas e mostra as leituras e avisos
+python teste_bolhas.py
+python teste_bolhas.py "entrada\meu_arquivo.pdf"
+
+# Passo 2 para uma página específica (debug detalhado)
+python bolhas.py "entrada\meu_arquivo.pdf" 1
+```
+
+As imagens de conferência são gravadas em `saida/debug/`. A planilha final é
+gravada em `saida/resultado.xlsx`. Feche o arquivo no Excel antes de executar
+novamente, pois o Windows bloqueia a substituição de arquivos abertos.
+
+## Formato da planilha
+
+O arquivo `saida/resultado.xlsx` tem uma linha por página processada:
+
+| Coluna | Conteúdo |
+| --- | --- |
+| `Inscrição` | texto lido no QR Code (ex.: `CAN-467424-PUCGO`) |
+| `Q1` … `Q40` | letra marcada (`A`–`E`) ou `*` |
+| `Arquivo` | nome do PDF de origem |
+| `Página` | número da página no PDF |
+| `Status` | `OK` ou `REVISAR` |
+
+A classificação usa dois limites definidos no topo de `planilha.py`:
+
+```python
+LIMITE_MARCADA = 50  # acima deste valor a bolha é considerada marcada
+LIMITE_VAZIA = 15    # abaixo deste valor a bolha é considerada vazia
+```
+
+- todas as 5 bolhas abaixo de `LIMITE_VAZIA` → `*` (questão em branco);
+- exatamente 1 bolha acima de `LIMITE_MARCADA` e as outras abaixo de
+  `LIMITE_VAZIA` → a letra;
+- qualquer outro caso (duas ou mais marcadas ou valor intermediário) → `*`.
+
+O `Status` é `OK` somente quando o QR Code foi lido e foram detectadas as
+200 bolhas. Caso contrário, é `REVISAR`, e a página continua registrada no
+Excel com `*` nas questões que não puderam ser lidas.
+
+## Status atual
+
+### Concluído
+
+| Etapa | Arquivos | Situação |
+| --- | --- | --- |
+| 1. Leitura do QR Code | `main.py` | Funcionando |
+| 2. Detecção e medição das bolhas | `bolhas.py`, `teste_bolhas.py` | Funcionando |
+| 3. Integração e planilha Excel | `planilha.py` | Funcionando |
+
+Validação feita com o PDF de exemplo `entrada/cartão qrcode.pdf` (4 páginas):
+
+```text
+Páginas processadas: 4
+Páginas com 200 bolhas: 4
+Páginas com falha: 0
+Status no Excel: 4 OK, 0 REVISAR
+```
+
+O `teste_bolhas.py` valida todas as páginas sem gabarito fixo: confere a
+estrutura da grade, os percentuais, a presença do QR Code e gera as imagens de
+debug. O `planilha.py` reaproveita `main.ler_qr` e
+`bolhas.analisar_pagina`, sem duplicar a lógica de leitura.
+
+### Ainda não implementado
+
+- Comparação automática com um gabarito ou cálculo de nota.
+- Suporte a outros layouts de cartão além de 4 blocos × 10 × 5.
+- Interface gráfica ou web para operação por usuários não técnicos.
+
+### Limitações e observações
+
+- Os parâmetros de detecção foram calibrados para este cartão a 300 DPI.
+- A coluna `Inscrição` usa o texto completo do QR Code. Se for necessário
+  apenas o número, é preciso ajustar `processar_pagina` em `planilha.py`.
+- Questões em branco ou com mais de uma marcação aparecem como `*`; o
+  `Status` da página não muda por causa disso, pois ele depende da leitura do
+  QR e da quantidade de bolhas.
+- Páginas com QR não lido ou quantidade de bolhas diferente de 200 devem ser
+  conferidas usando as imagens em `saida/debug/`.
