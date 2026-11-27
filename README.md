@@ -27,7 +27,8 @@ Leitor Shaolin/
 ├── saida/
 │   ├── debug/               # imagens de conferência geradas
 │   ├── <nome_do_pdf>_<AAAA-MM-DD>.xlsx  # uma planilha completa por PDF
-│   └── Cartões <Geral|Social> CRM[ - <escola>].xlsx  # planilha consolidada
+│   ├── Cartões <Geral|Social> CRM[ - <escola>].xlsx  # planilha consolidada
+│   └── Cartões <Geral|Social> CRM[ - <escola>].xml   # opcional, XML 2003
 ├── config.py                # valores iniciais dos dados da prova
 ├── interface.py             # interface gráfica em CustomTkinter
 ├── main.py                  # Passo 1: leitura do QR Code
@@ -73,6 +74,7 @@ qtd_questoes = 20        # qualquer valor de 1 a 40; padrão da interface: 20
 tipo_cartao = ""         # "G" para Geral ou "S" para Social
 data_prova = ""          # DD-MM-AAAA
 nome_escola = ""         # preencha para vestibular escolar; vazio = não escolar
+gerar_xml_2003 = False   # gera também a planilha de cartões em XML 2003
 ```
 
 A data deve estar no formato `DD-MM-AAAA`. Na interface, o tipo do cartão e a
@@ -89,6 +91,10 @@ estiver vazio, considera vestibular não escolar e omite essa parte; ele é o
 único campo opcional. A planilha completa continua com as 40 colunas de
 questões; `qtd_questoes` controla quantas respostas aparecem na coluna
 `Respostas` da planilha de cartões.
+A opção `gerar_xml_2003` define o estado inicial da caixa **Gerar também
+planilha XML 2003 dos cartões** na interface. Quando marcada, além do arquivo
+`.xlsx`, o pipeline grava a mesma planilha de Cartões CRM no formato XML
+Spreadsheet 2003 (`.xml`). A planilha `.xlsx` continua sendo gerada normalmente.
 
 ## Como usar pela interface
 
@@ -109,9 +115,11 @@ Na tela:
 4. Confirme a quantidade de questões (já vem com `20`; pode ser qualquer valor
    de 1 a 40, com no máximo 2 dígitos).
 5. Preencha o nome da escola somente para vestibular escolar.
-6. O botão **Processar** é habilitado quando PDF, tipo, data e quantidade estão
+6. Marque **Gerar também planilha XML 2003 dos cartões** se precisar do arquivo
+   `.xml` além da planilha `.xlsx` normal.
+7. O botão **Processar** é habilitado quando PDF, tipo, data e quantidade estão
    válidos.
-7. Acompanhe o andamento na aba **Logs**. Se alguma página tiver QR Code não
+8. Acompanhe o andamento na aba **Logs**. Se alguma página tiver QR Code não
    lido ou quantidade de bolhas diferente de 200, ela aparece na aba
    **Páginas para revisão**, com arquivo, página, inscrição e motivo.
 
@@ -181,10 +189,21 @@ saida/Cartões Geral CRM.xlsx
 saida/Cartões Social CRM - Colégio Teste.xlsx
 ```
 
+Quando a opção **Gerar também planilha XML 2003 dos cartões** está marcada (ou
+`gerar_xml_2003 = True` no `config.py` para a linha de comando), o mesmo
+conteúdo também é gravado como XML Spreadsheet 2003:
+
+```text
+saida/Cartões Geral CRM.xml
+saida/Cartões Social CRM - Colégio Teste.xml
+```
+
 O sufixo com o colégio só é incluído quando o nome da escola está preenchido
 (no campo da interface ou em `config.nome_escola`). Se houver vários PDFs em
 `entrada/`, todos os cartões são reunidos nesse mesmo arquivo, na ordem em que
-os PDFs e as páginas foram processados.
+os PDFs e as páginas foram processados. Feche os arquivos `.xlsx` e `.xml` no
+Excel antes de executar novamente, pois o Windows bloqueia a substituição de
+arquivos abertos.
 
 ## Formato da planilha
 
@@ -238,6 +257,9 @@ A quantidade de respostas vem de `config.qtd_questoes` (ou do campo preenchido
 na interface, entre 1 e 40) e o restante das informações vem de
 `config.tipo_cartao`, `config.data_prova` e `config.nome_escola`.
 
+O arquivo XML 2003 opcional tem a mesma aba, as mesmas quatro colunas e os
+mesmos dados do arquivo `.xlsx`; ele pode ser aberto diretamente pelo Excel.
+
 ## Status atual
 
 ### Concluído
@@ -248,7 +270,8 @@ na interface, entre 1 e 40) e o restante das informações vem de
 | 2. Detecção e medição das bolhas | `bolhas.py`, `teste_bolhas.py` | Funcionando |
 | 3. Integração e planilha Excel | `planilha.py` | Funcionando |
 | 4. Planilha consolidada de cartões | `planilha.py`, `config.py` | Funcionando |
-| 5. Interface gráfica | `interface.py` | Funcionando |
+| 5. Planilha de cartões em XML 2003 (opcional) | `planilha.py`, `config.py` | Funcionando |
+| 6. Interface gráfica | `interface.py` | Funcionando |
 
 Validação feita com o PDF de exemplo `entrada/PROVAS TESTE.pdf` (11 páginas):
 

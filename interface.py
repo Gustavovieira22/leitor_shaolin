@@ -5,6 +5,7 @@ A tela permite:
   - selecionar o PDF a ser processado (o primeiro PDF de entrada/ já vem
     pré-selecionado);
   - informar tipo do cartão, data da prova, quantidade de questões e escola;
+  - opcionalmente, gerar também a planilha de cartões em XML 2003;
   - acompanhar os logs do processamento;
   - ver quais páginas precisam de revisão.
 
@@ -43,6 +44,9 @@ class AplicativoLeitorShaolin(ctk.CTk):
         self.var_data = ctk.StringVar(value=self._data_inicial())
         self.var_quantidade = ctk.StringVar(value=self._quantidade_inicial())
         self.var_escola = ctk.StringVar(value=str(config.nome_escola or "").strip())
+        self.var_gerar_xml_2003 = ctk.BooleanVar(
+            value=self._gerar_xml_2003_inicial()
+        )
         self.var_status = ctk.StringVar(
             value="Selecione um PDF e preencha os dados obrigatórios."
         )
@@ -137,7 +141,7 @@ class AplicativoLeitorShaolin(ctk.CTk):
 
         campos = ctk.CTkFrame(formulario, fg_color="transparent")
         campos.grid(
-            row=1, column=0, columnspan=3, padx=18, pady=(4, 18), sticky="ew"
+            row=1, column=0, columnspan=3, padx=18, pady=(4, 10), sticky="ew"
         )
         for coluna in range(4):
             campos.grid_columnconfigure(coluna, weight=1)
@@ -146,6 +150,21 @@ class AplicativoLeitorShaolin(ctk.CTk):
         self._criar_campo_data(campos, coluna=1)
         self._criar_campo_quantidade(campos, coluna=2)
         self._criar_campo_escola(campos, coluna=3)
+
+        self.checkbox_xml_2003 = ctk.CTkCheckBox(
+            formulario,
+            text="Gerar também planilha XML 2003 dos cartões",
+            variable=self.var_gerar_xml_2003,
+            font=ctk.CTkFont(size=13),
+        )
+        self.checkbox_xml_2003.grid(
+            row=2,
+            column=0,
+            columnspan=3,
+            padx=18,
+            pady=(0, 16),
+            sticky="w",
+        )
 
     def _criar_campo_tipo(self, pai, coluna):
         grupo = ctk.CTkFrame(pai, fg_color="transparent")
@@ -464,6 +483,7 @@ class AplicativoLeitorShaolin(ctk.CTk):
             "data_prova": self.var_data.get().strip(),
             "qtd_questoes": int(self.var_quantidade.get().strip()),
             "nome_escola": self.var_escola.get().strip(),
+            "gerar_xml_2003": bool(self.var_gerar_xml_2003.get()),
         }
 
     def _iniciar_processamento(self):
@@ -482,10 +502,11 @@ class AplicativoLeitorShaolin(ctk.CTk):
         self._limpar_revisao()
         self.abas.set("Logs")
         self._registrar_log("\n" + "-" * 72)
+        xml_2003 = "sim" if dados["gerar_xml_2003"] else "não"
         self._registrar_log(
             f"Iniciando processamento de {dados['pdf'].name} | "
             f"{dados['tipo_cartao']} | {dados['data_prova']} | "
-            f"{dados['qtd_questoes']} questões"
+            f"{dados['qtd_questoes']} questões | XML 2003: {xml_2003}"
         )
 
         thread = threading.Thread(
@@ -504,6 +525,7 @@ class AplicativoLeitorShaolin(ctk.CTk):
                 tipo_cartao=dados["tipo_cartao"],
                 data_prova=dados["data_prova"],
                 nome_escola=dados["nome_escola"],
+                gerar_xml_2003=dados["gerar_xml_2003"],
                 log=lambda mensagem: self.fila_mensagens.put(
                     ("log", mensagem)
                 ),
@@ -636,6 +658,9 @@ class AplicativoLeitorShaolin(ctk.CTk):
         self.botao_selecionar_pdf.configure(
             state="disabled" if bloquear else "normal"
         )
+        self.checkbox_xml_2003.configure(
+            state="disabled" if bloquear else "normal"
+        )
 
     @staticmethod
     def _formatar_data_com_mascara(texto):
@@ -687,6 +712,10 @@ class AplicativoLeitorShaolin(ctk.CTk):
             return str(planilha.validar_qtd_questoes(config.qtd_questoes))
         except ValueError:
             return "20"
+
+    @staticmethod
+    def _gerar_xml_2003_inicial():
+        return bool(getattr(config, "gerar_xml_2003", False))
 
     @staticmethod
     def _pdf_inicial():

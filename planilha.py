@@ -11,7 +11,8 @@ Depois de processar todos os PDFs, gera também uma planilha consolidada de
 cartões em saida/Cartões <Geral|Social> CRM[ - <escola>].xlsx, com as colunas
 Inscrição, Respostas, Lote de Apuração e Prova. Os dados da prova podem vir de
 config.py ou dos parâmetros passados por processar_pdfs; cartões sem nenhuma
-alternativa marcada não entram nessa planilha.
+alternativa marcada não entram nessa planilha. Opcionalmente, a mesma planilha
+de cartões também pode ser gerada no formato XML Spreadsheet 2003 (.xml).
 
 Cada PDF gera sua própria planilha completa, nomeada com o nome do arquivo
 lido e a data do dia da execução.
@@ -22,6 +23,7 @@ Uso:
 """
 
 import sys
+import xml.etree.ElementTree as ET
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
@@ -49,6 +51,11 @@ TOTAL_QUESTOES = 40
 PASTA_RAIZ = Path(__file__).resolve().parent
 PASTA_ENTRADA = PASTA_RAIZ / "entrada"
 PASTA_SAIDA = PASTA_RAIZ / "saida"
+
+# Namespaces usados pelo formato XML Spreadsheet 2003, aberto pelo Excel.
+NAMESPACE_PLANILHA_XML = "urn:schemas-microsoft-com:office:spreadsheet"
+NAMESPACE_OFFICE_XML = "urn:schemas-microsoft-com:office:office"
+NAMESPACE_EXCEL_XML = "urn:schemas-microsoft-com:office:excel"
 
 CABECALHO = (
     ["Inscrição"]
@@ -327,8 +334,13 @@ def sanitizar_nome_arquivo(nome):
 def nome_arquivo_cartoes(
     tipo_cartao=None,
     nome_escola=None,
+    extensao="xlsx",
 ):
-    """Monta o nome do arquivo consolidado de cartões."""
+    """Monta o nome do arquivo consolidado de cartões.
+
+    ``extensao`` permite gerar o mesmo conteúdo em XML 2003 (``"xml"``)
+    sem alterar o nome-base usado no arquivo .xlsx.
+    """
     tipo = normalizar_tipo_cartao(tipo_cartao)
     nome = f"Cartões {tipo} CRM"
 
@@ -336,7 +348,8 @@ def nome_arquivo_cartoes(
     if escola:
         nome += f" - {escola}"
 
-    return f"{sanitizar_nome_arquivo(nome)}.xlsx"
+    sufixo = str(extensao or "xlsx").strip().lstrip(".")
+    return f"{sanitizar_nome_arquivo(nome)}.{sufixo}"
 
 
 def gerar_linhas_cartoes(
@@ -418,6 +431,235 @@ def gerar_planilha_cartoes(
 
     planilha.save(caminho)
     return caminho
+
+
+def _tag_xml(namespace, nome):
+    """Monta o nome qualificado de uma tag/atributo do XML."""
+    return f"{{{namespace}}}{nome}"
+
+
+def _adicionar_celula_xml(linha, valor, estilo=None):
+    """Adiciona uma célula tipada ao XML Spreadsheet 2003."""
+    celula = ET.SubElement(
+        linha, _tag_xml(NAMESPACE_PLANILHA_XML, "Cell")
+    )
+    if estilo:
+        celula.set(
+            _tag_xml(NAMESPACE_PLANILHA_XML, "StyleID"), estilo
+        )
+
+    dado = ET.SubElement(
+        celula, _tag_xml(NAMESPACE_PLANILHA_XML, "Data")
+    )
+    if isinstance(valor, bool):
+        dado.set(_tag_xml(NAMESPACE_PLANILHA_XML, "Type"), "Boolean")
+        dado.text = "1" if valor else "0"
+    elif isinstance(valor, (int, float)):
+        dado.set(_tag_xml(NAMESPACE_PLANILHA_XML, "Type"), "Number")
+        dado.text = str(valor)
+    else:
+        dado.set(_tag_xml(NAMESPACE_PLANILHA_XML, "Type"), "String")
+        dado.text = "" if valor is None else str(valor)
+
+
+def salvar_xml_2003(linhas_cartoes, caminho):
+    """Grava as linhas de cartões no formato XML Spreadsheet 2003.
+
+    O arquivo .xml pode ser aberto diretamente pelo Excel e mantém as mesmas
+    quatro colunas da planilha de Cartões CRM (.xlsx).
+    """
+    caminho = Path(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+
+    ET.register_namespace("ss", NAMESPACE_PLANILHA_XML)
+    ET.register_namespace("o", NAMESPACE_OFFICE_XML)
+    ET.register_namespace("x", NAMESPACE_EXCEL_XML)
+
+    planilha = ET.Element(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Workbook")
+    )
+
+    propriedades = ET.SubElement(
+        planilha,
+        _tag_xml(NAMESPACE_OFFICE_XML, "DocumentProperties"),
+    )
+    titulo_documento = ET.SubElement(
+        propriedades,
+        _tag_xml(NAMESPACE_OFFICE_XML, "Title"),
+    )
+    titulo_documento.text = caminho.stem
+
+    estilos = ET.SubElement(
+        planilha, _tag_xml(NAMESPACE_PLANILHA_XML, "Styles")
+    )
+
+    estilo_padrao = ET.SubElement(
+        estilos, _tag_xml(NAMESPACE_PLANILHA_XML, "Style")
+    )
+    estilo_padrao.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "ID"), "Default"
+    )
+    estilo_padrao.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Name"), "Normal"
+    )
+    alinhamento = ET.SubElement(
+        estilo_padrao, _tag_xml(NAMESPACE_PLANILHA_XML, "Alignment")
+    )
+    alinhamento.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Vertical"), "Bottom"
+    )
+    fonte = ET.SubElement(
+        estilo_padrao, _tag_xml(NAMESPACE_PLANILHA_XML, "Font")
+    )
+    fonte.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "FontName"), "Calibri"
+    )
+    fonte.set(_tag_xml(NAMESPACE_EXCEL_XML, "Family"), "Swiss")
+    fonte.set(_tag_xml(NAMESPACE_PLANILHA_XML, "Size"), "11")
+    fonte.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Color"), "#000000"
+    )
+
+    estilo_cabecalho = ET.SubElement(
+        estilos, _tag_xml(NAMESPACE_PLANILHA_XML, "Style")
+    )
+    estilo_cabecalho.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "ID"), "cabecalho"
+    )
+    fonte_cabecalho = ET.SubElement(
+        estilo_cabecalho,
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Font"),
+    )
+    fonte_cabecalho.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "FontName"), "Calibri"
+    )
+    fonte_cabecalho.set(
+        _tag_xml(NAMESPACE_EXCEL_XML, "Family"), "Swiss"
+    )
+    fonte_cabecalho.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Size"), "11"
+    )
+    fonte_cabecalho.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Bold"), "1"
+    )
+    alinhamento_cabecalho = ET.SubElement(
+        estilo_cabecalho,
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Alignment"),
+    )
+    alinhamento_cabecalho.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Horizontal"), "Center"
+    )
+    alinhamento_cabecalho.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "Vertical"), "Center"
+    )
+
+    aba = ET.SubElement(
+        planilha, _tag_xml(NAMESPACE_PLANILHA_XML, "Worksheet")
+    )
+    aba.set(_tag_xml(NAMESPACE_PLANILHA_XML, "Name"), "Cartões")
+
+    tabela = ET.SubElement(
+        aba, _tag_xml(NAMESPACE_PLANILHA_XML, "Table")
+    )
+    tabela.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "ExpandedColumnCount"),
+        str(len(CABECALHO_CARTOES)),
+    )
+    tabela.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "ExpandedRowCount"),
+        str(len(linhas_cartoes) + 1),
+    )
+    tabela.set(_tag_xml(NAMESPACE_EXCEL_XML, "FullColumns"), "1")
+    tabela.set(_tag_xml(NAMESPACE_EXCEL_XML, "FullRows"), "1")
+    tabela.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "DefaultColumnWidth"), "60"
+    )
+    tabela.set(
+        _tag_xml(NAMESPACE_PLANILHA_XML, "DefaultRowHeight"), "15"
+    )
+    for largura in (180, 315, 540, 60):
+        coluna = ET.SubElement(
+            tabela, _tag_xml(NAMESPACE_PLANILHA_XML, "Column")
+        )
+        coluna.set(
+            _tag_xml(NAMESPACE_PLANILHA_XML, "Width"), str(largura)
+        )
+
+    linha_cabecalho = ET.SubElement(
+        tabela, _tag_xml(NAMESPACE_PLANILHA_XML, "Row")
+    )
+    for valor in CABECALHO_CARTOES:
+        _adicionar_celula_xml(linha_cabecalho, valor, "cabecalho")
+
+    for valores in linhas_cartoes:
+        linha = ET.SubElement(
+            tabela, _tag_xml(NAMESPACE_PLANILHA_XML, "Row")
+        )
+        for valor in valores:
+            _adicionar_celula_xml(linha, valor)
+
+    opcoes = ET.SubElement(
+        aba, _tag_xml(NAMESPACE_EXCEL_XML, "WorksheetOptions")
+    )
+    for nome in ("FreezePanes", "FrozenNoSplit"):
+        ET.SubElement(opcoes, _tag_xml(NAMESPACE_EXCEL_XML, nome))
+    for nome, valor in (
+        ("SplitHorizontal", "1"),
+        ("TopRowBottomPane", "1"),
+        ("ActivePane", "2"),
+    ):
+        elemento = ET.SubElement(
+            opcoes, _tag_xml(NAMESPACE_EXCEL_XML, nome)
+        )
+        elemento.text = valor
+
+    ET.indent(planilha, space="  ")
+    conteudo = ET.tostring(
+        planilha, encoding="utf-8", xml_declaration=False
+    )
+    caminho.write_bytes(
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b'<?mso-application progid="Excel.Sheet"?>\n'
+        + conteudo
+        + b"\n"
+    )
+    return caminho
+
+
+def gerar_planilha_cartoes_xml_2003(
+    linhas,
+    caminho=None,
+    qtd_questoes=None,
+    tipo_cartao=None,
+    data_prova=None,
+    nome_escola=None,
+):
+    """Gera a planilha de cartões em XML Spreadsheet 2003.
+
+    Usa exatamente as mesmas linhas e colunas de ``gerar_planilha_cartoes``;
+    a única diferença é o formato do arquivo, salvo com extensão .xml.
+    """
+    if not linhas:
+        return None
+
+    linhas_cartoes = gerar_linhas_cartoes(
+        linhas,
+        qtd_questoes=qtd_questoes,
+        tipo_cartao=tipo_cartao,
+        data_prova=data_prova,
+        nome_escola=nome_escola,
+    )
+
+    if caminho is None:
+        caminho = PASTA_SAIDA / nome_arquivo_cartoes(
+            tipo_cartao,
+            nome_escola,
+            "xml",
+        )
+    else:
+        caminho = Path(caminho)
+
+    return salvar_xml_2003(linhas_cartoes, caminho)
 
 
 def obter_pdfs():
@@ -553,6 +795,7 @@ def processar_pdfs(
     tipo_cartao=None,
     data_prova=None,
     nome_escola=None,
+    gerar_xml_2003=None,
     log: Callable[[str], None] | None = print,
 ):
     """Processa um ou mais PDFs e gera as planilhas completa e de cartões.
@@ -560,7 +803,16 @@ def processar_pdfs(
     Este é o ponto de entrada compartilhado entre a linha de comando e a
     interface gráfica. Os parâmetros de configuração são explícitos para que a
     interface possa usar os valores preenchidos na tela sem alterar config.py.
+
+    Quando ``gerar_xml_2003`` é verdadeiro, além do .xlsx de cartões gera o
+    mesmo conteúdo no formato XML Spreadsheet 2003 (.xml). Se for None, usa o
+    valor de ``config.gerar_xml_2003``.
     """
+    if gerar_xml_2003 is None:
+        gerar_xml_2003 = bool(
+            getattr(config, "gerar_xml_2003", False)
+        )
+
     resultados = []
     todas_as_linhas = []
     erros = []
@@ -572,6 +824,7 @@ def processar_pdfs(
         erros.extend(resultado.get("erros", []))
 
     caminho_cartoes = None
+    caminho_cartoes_xml = None
     if todas_as_linhas:
         try:
             caminho_cartoes = gerar_planilha_cartoes(
@@ -587,6 +840,29 @@ def processar_pdfs(
             mensagem = f"\nERRO ao gerar a planilha de cartões: {erro}"
             _log(log, mensagem)
             erros.append(mensagem)
+
+        if gerar_xml_2003:
+            try:
+                caminho_cartoes_xml = gerar_planilha_cartoes_xml_2003(
+                    todas_as_linhas,
+                    qtd_questoes=qtd_questoes,
+                    tipo_cartao=tipo_cartao,
+                    data_prova=data_prova,
+                    nome_escola=nome_escola,
+                )
+                if caminho_cartoes_xml:
+                    _log(
+                        log,
+                        "\nPlanilha de cartões XML 2003 gerada: "
+                        f"{caminho_cartoes_xml}",
+                    )
+            except Exception as erro:
+                mensagem = (
+                    "\nERRO ao gerar a planilha de cartões XML 2003: "
+                    f"{erro}"
+                )
+                _log(log, mensagem)
+                erros.append(mensagem)
 
     total = len(todas_as_linhas)
     ok = sum(1 for linha in todas_as_linhas if linha["status"] == "OK")
@@ -604,6 +880,7 @@ def processar_pdfs(
         "total": total,
         "ok": ok,
         "caminho_cartoes": caminho_cartoes,
+        "caminho_cartoes_xml": caminho_cartoes_xml,
         "caminhos_excel": [
             resultado["caminho_excel"]
             for resultado in resultados
@@ -615,7 +892,10 @@ def processar_pdfs(
 
 def main():
     """Processa os PDFs e gera as planilhas completa e de cartões em saida/."""
-    processar_pdfs(obter_pdfs())
+    processar_pdfs(
+        obter_pdfs(),
+        gerar_xml_2003=getattr(config, "gerar_xml_2003", False),
+    )
 
 
 if __name__ == "__main__":
