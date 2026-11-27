@@ -2,7 +2,7 @@
 
 Leitor de cartões-resposta em PDF: identifica a inscrição pelo QR Code, mede
 as bolhas preenchidas e gera uma planilha Excel por PDF, com as respostas de
-cada página.
+cada página, além de uma planilha consolidada de cartões para importação.
 
 ## O que o projeto faz
 
@@ -26,11 +26,13 @@ Leitor Shaolin/
 ├── entrada/                 # PDFs que serão processados
 ├── saida/
 │   ├── debug/               # imagens de conferência geradas
-│   └── <nome_do_pdf>_<AAAA-MM-DD>.xlsx  # uma planilha por PDF lido
+│   ├── <nome_do_pdf>_<AAAA-MM-DD>.xlsx  # uma planilha completa por PDF
+│   └── Cartões <Geral|Social> CRM[ - <escola>].xlsx  # planilha consolidada
+├── config.py                # dados da prova para a planilha de cartões
 ├── main.py                  # Passo 1: leitura do QR Code
 ├── bolhas.py                # Passo 2: detecção e medição das bolhas
 ├── teste_bolhas.py          # teste do Passo 2 em todas as páginas
-├── planilha.py              # Passo 3: integração e geração do Excel
+├── planilha.py              # Passo 3: integração e geração das planilhas
 ├── debug_imagens.py         # organização das pastas e nomes das imagens
 ├── requirements.txt
 └── README.md
@@ -58,6 +60,24 @@ interpretador diretamente:
 O projeto usa principalmente `pymupdf`, `opencv-python`, `numpy`,
 `pyzbar` (reserva para a leitura do QR Code) e `openpyxl`. No Windows, o
 `pyzbar` pode exigir a DLL do zbar instalada; o OpenCV é tentado primeiro.
+
+## Configuração da prova
+
+Antes de executar o pipeline, ajuste `config.py` com os dados da prova:
+
+```python
+qtd_questoes = 20        # 20 ou 40 respostas na planilha de cartões
+tipo_cartao = "G"        # "G" para Geral ou "S" para Social
+data_prova = "27-11-2026"  # DD-MM-AAAA
+nome_escola = ""         # preencha para vestibular escolar; vazio = não escolar
+```
+
+A data deve estar no formato `DD-MM-AAAA`; ajuste-a para a data real da prova.
+Se `nome_escola` estiver preenchido, o sistema considera automaticamente que o
+vestibular é escolar e inclui o colégio no lote e no nome do arquivo. Se o campo
+estiver vazio, considera vestibular não escolar e omite essa parte. A planilha
+completa continua com as 40 colunas de questões; `qtd_questoes` controla quantas
+respostas aparecem na coluna `Respostas` da planilha de cartões.
 
 ## Como usar
 
@@ -114,6 +134,18 @@ o mesmo PDF novamente no mesmo dia substitui a planilha daquele PDF; feche o
 arquivo no Excel antes de executar novamente, pois o Windows bloqueia a
 substituição de arquivos abertos.
 
+Além das planilhas por PDF, o pipeline gera uma única planilha consolidada com
+todos os cartões processados:
+
+```text
+saida/Cartões Geral CRM.xlsx
+saida/Cartões Social CRM - Colégio Teste.xlsx
+```
+
+O sufixo com o colégio só é incluído quando `config.nome_escola` está
+preenchido. Se houver vários PDFs em `entrada/`, todos os cartões são reunidos
+nesse mesmo arquivo, na ordem em que os PDFs e as páginas foram processados.
+
 ## Formato da planilha
 
 O arquivo `saida/<nome_do_pdf>_<AAAA-MM-DD>.xlsx` tem uma linha por página
@@ -143,6 +175,29 @@ O `Status` é `OK` somente quando o QR Code foi lido e foram detectadas as
 200 bolhas. Caso contrário, é `REVISAR`, e a página continua registrada no
 Excel com `*` nas questões que não puderam ser lidas.
 
+### Planilha de cartões
+
+O arquivo consolidado tem uma aba `Cartões` e uma linha por cartão com pelo menos
+uma alternativa A-E marcada. Cartões que ficam totalmente com `*` são omitidos:
+
+| Coluna | Conteúdo |
+| --- | --- |
+| `Inscrição` | inscrição lida no QR Code |
+| `Respostas` | 20 ou 40 respostas na mesma célula, sem separador (ex.: `DABCBDADCBDAABBCACCC`); questões inválidas ficam com `*` |
+| `Lote de Apuração` | `DD/MM/AAAA - Unificado Geral Prova`, acrescido de ` - <escola>` quando `config.nome_escola` está preenchido |
+| `Prova` | sempre `1`, para controle interno |
+
+Exemplos de lote:
+
+```text
+27/11/2026 - Unificado Geral Prova
+27/11/2026 - Unificado Social Prova - Colégio Teste
+```
+
+A quantidade de respostas vem de `config.qtd_questoes` (20 ou 40) e o restante
+das informações vem de `config.tipo_cartao`, `config.data_prova` e
+`config.nome_escola`.
+
 ## Status atual
 
 ### Concluído
@@ -152,6 +207,7 @@ Excel com `*` nas questões que não puderam ser lidas.
 | 1. Leitura do QR Code | `main.py` | Funcionando |
 | 2. Detecção e medição das bolhas | `bolhas.py`, `teste_bolhas.py` | Funcionando |
 | 3. Integração e planilha Excel | `planilha.py` | Funcionando |
+| 4. Planilha consolidada de cartões | `planilha.py`, `config.py` | Funcionando |
 
 Validação feita com o PDF de exemplo `entrada/PROVAS TESTE.pdf` (11 páginas):
 
@@ -160,6 +216,7 @@ Páginas processadas: 11
 Páginas com 200 bolhas: 11
 Páginas com falha: 0
 Status no Excel: 11 OK, 0 REVISAR
+Planilha de cartões: 9 linhas, 20 respostas por linha
 ```
 
 O `teste_bolhas.py` valida todas as páginas sem gabarito fixo: confere a
@@ -181,5 +238,7 @@ debug. O `planilha.py` reaproveita `main.ler_qr` e
 - Questões em branco ou com mais de uma marcação aparecem como `*`; o
   `Status` da página não muda por causa disso, pois ele depende da leitura do
   QR e da quantidade de bolhas.
+- Cartões sem nenhuma alternativa A-E reconhecida continuam na planilha completa,
+  mas são omitidos da planilha consolidada de cartões.
 - Páginas com QR não lido ou quantidade de bolhas diferente de 200 devem ser
   conferidas usando as imagens em `saida/debug/`.

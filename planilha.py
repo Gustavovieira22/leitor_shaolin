@@ -7,15 +7,20 @@ Para cada página dos PDFs de entrada/:
   - classifica cada questão conforme LIMITE_MARCADA e LIMITE_VAZIA;
   - grava uma linha em saida/<nome_do_pdf>_<AAAA-MM-DD>.xlsx.
 
-Cada PDF gera sua própria planilha, nomeada com o nome do arquivo lido e a data
-do dia da execução.
+Depois de processar todos os PDFs, gera também uma planilha consolidada de
+cartões em saida/Cartões <Geral|Social> CRM[ - <escola>].xlsx, com as colunas
+Inscrição, Respostas, Lote de Apuração e Prova. Os dados da prova são lidos de
+config.py; cartões sem nenhuma alternativa marcada não entram nessa planilha.
+
+Cada PDF gera sua própria planilha completa, nomeada com o nome do arquivo
+lido e a data do dia da execução.
 
 Uso:
     python planilha.py [caminho_do_pdf]
 """
 
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import cv2
@@ -25,6 +30,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 import bolhas
+import config
 from debug_imagens import criar_pasta_debug, nome_seguro
 from main import ler_qr as ler_qr_do_main
 
@@ -46,6 +52,7 @@ CABECALHO = (
     + [f"Q{questao}" for questao in range(1, TOTAL_QUESTOES + 1)]
     + ["Arquivo", "Página", "Status"]
 )
+CABECALHO_CARTOES = ["Inscrição", "Respostas", "Lote de Apuração", "Prova"]
 
 
 def classificar_questao(item):
@@ -187,6 +194,205 @@ def salvar_excel(linhas, caminho):
     return caminho
 
 
+# ---------------------------------------------------------------------------
+# Planilha consolidada de cartões
+# ---------------------------------------------------------------------------
+
+def validar_qtd_questoes(qtd_questoes=None):
+    """Valida e devolve a quantidade de questões da coluna Respostas."""
+    if qtd_questoes is None:
+        qtd_questoes = config.qtd_questoes
+
+    try:
+        quantidade = int(qtd_questoes)
+    except (TypeError, ValueError) as erro:
+        raise ValueError("config.qtd_questoes deve ser 20 ou 40.") from erro
+
+    if quantidade not in (20, TOTAL_QUESTOES):
+        raise ValueError("config.qtd_questoes deve ser 20 ou 40.")
+    return quantidade
+
+
+def normalizar_tipo_cartao(tipo_cartao=None):
+    """Converte G/S (ou Geral/Social) no nome usado na planilha."""
+    if tipo_cartao is None:
+        tipo_cartao = config.tipo_cartao
+
+    valor = str(tipo_cartao or "").strip().upper()
+    if valor in {"G", "GERAL"}:
+        return "Geral"
+    if valor in {"S", "SOCIAL"}:
+        return "Social"
+    raise ValueError(
+        'config.tipo_cartao deve ser "G" (Geral) ou "S" (Social).'
+    )
+
+
+def formatar_data_prova(data_prova=None):
+    """Converte a data da prova para o formato DD/MM/AAAA."""
+    if data_prova is None:
+        data_prova = config.data_prova
+    if isinstance(data_prova, date):
+        return data_prova.strftime("%d/%m/%Y")
+
+    texto = str(data_prova or "").strip()
+    for formato in ("%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(texto, formato).strftime("%d/%m/%Y")
+        except ValueError:
+            continue
+    raise ValueError("config.data_prova deve estar no formato DD-MM-AAAA.")
+
+
+def obter_nome_escola(nome_escola=None):
+    """Devolve o nome da escola; campo vazio significa vestibular não escolar."""
+    if nome_escola is None:
+        nome_escola = config.nome_escola
+    return str(nome_escola or "").strip()
+
+
+def montar_lote_apuracao(
+    data_prova=None,
+    tipo_cartao=None,
+    nome_escola=None,
+):
+    """Monta o texto da coluna Lote de Apuração."""
+    data = formatar_data_prova(data_prova)
+    tipo = normalizar_tipo_cartao(tipo_cartao)
+    lote = f"{data} - Unificado {tipo} Prova"
+
+    escola = obter_nome_escola(nome_escola)
+    if escola:
+        lote += f" - {escola}"
+    return lote
+
+
+def tem_resposta_marcada(respostas):
+    """Indica se há pelo menos uma alternativa A-E marcada."""
+    return any(
+        isinstance(resposta, str)
+        and len(resposta) == 1
+        and resposta in bolhas.LETRAS
+        for resposta in (respostas or "")
+    )
+
+
+def montar_respostas(respostas, qtd_questoes=None):
+    """Junta as respostas em uma única string, mantendo * nas inválidas."""
+    quantidade = validar_qtd_questoes(qtd_questoes)
+    lista = list(respostas or [])
+    if len(lista) < quantidade:
+        lista.extend(["*"] * (quantidade - len(lista)))
+
+    return "".join(
+        str(item) if item is not None else "*"
+        for item in lista[:quantidade]
+    )
+
+
+def sanitizar_nome_arquivo(nome):
+    """Remove apenas caracteres proibidos no Windows, preservando acentos."""
+    for caractere in '<>:"/\\|?*':
+        nome = nome.replace(caractere, "_")
+    return nome.strip().rstrip(".")
+
+
+def nome_arquivo_cartoes(
+    tipo_cartao=None,
+    nome_escola=None,
+):
+    """Monta o nome do arquivo consolidado de cartões."""
+    tipo = normalizar_tipo_cartao(tipo_cartao)
+    nome = f"Cartões {tipo} CRM"
+
+    escola = obter_nome_escola(nome_escola)
+    if escola:
+        nome += f" - {escola}"
+
+    return f"{sanitizar_nome_arquivo(nome)}.xlsx"
+
+
+def gerar_linhas_cartoes(
+    linhas,
+    qtd_questoes=None,
+    tipo_cartao=None,
+    data_prova=None,
+    nome_escola=None,
+):
+    """Converte as linhas do resultado completo nas 4 colunas dos cartões.
+
+    Cartões sem nenhuma alternativa marcada são descartados.
+    """
+    quantidade = validar_qtd_questoes(qtd_questoes)
+    lote = montar_lote_apuracao(
+        data_prova,
+        tipo_cartao,
+        nome_escola,
+    )
+
+    linhas_cartoes = []
+    for linha in linhas:
+        inscricao = str(linha.get("inscricao") or "").strip()
+        respostas = montar_respostas(linha.get("respostas"), quantidade)
+        if not tem_resposta_marcada(respostas):
+            continue
+        linhas_cartoes.append([inscricao, respostas, lote, 1])
+    return linhas_cartoes
+
+
+def gerar_planilha_cartoes(
+    linhas,
+    caminho=None,
+    qtd_questoes=None,
+    tipo_cartao=None,
+    data_prova=None,
+    nome_escola=None,
+):
+    """Gera a planilha consolidada de cartões e devolve o caminho criado.
+
+    Somente cartões com pelo menos uma alternativa marcada são incluídos.
+    """
+    if not linhas:
+        return None
+
+    linhas_cartoes = gerar_linhas_cartoes(
+        linhas,
+        qtd_questoes=qtd_questoes,
+        tipo_cartao=tipo_cartao,
+        data_prova=data_prova,
+        nome_escola=nome_escola,
+    )
+
+    if caminho is None:
+        caminho = PASTA_SAIDA / nome_arquivo_cartoes(
+            tipo_cartao,
+            nome_escola,
+        )
+    else:
+        caminho = Path(caminho)
+
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    planilha = Workbook()
+    aba = planilha.active
+    aba.title = "Cartões"
+    aba.append(CABECALHO_CARTOES)
+    for linha in linhas_cartoes:
+        aba.append(linha)
+
+    for celula in aba[1]:
+        celula.font = Font(bold=True)
+        celula.alignment = Alignment(horizontal="center")
+    aba.freeze_panes = "A2"
+
+    aba.column_dimensions["A"].width = 24
+    aba.column_dimensions["B"].width = 45
+    aba.column_dimensions["C"].width = 72
+    aba.column_dimensions["D"].width = 8
+
+    planilha.save(caminho)
+    return caminho
+
+
 def obter_pdfs():
     """Usa o PDF passado por argumento ou todos os PDFs de entrada/."""
     if len(sys.argv) > 1:
@@ -215,9 +421,10 @@ def contar_paginas(caminho_pdf):
 
 
 def main():
-    """Processa todos os PDFs e gera uma planilha por PDF em saida/."""
+    """Processa os PDFs e gera as planilhas completa e de cartões em saida/."""
     total = 0
     ok = 0
+    todas_as_linhas = []
 
     for caminho_pdf in obter_pdfs():
         print(f"\nProcessando {caminho_pdf.name}")
@@ -252,6 +459,8 @@ def main():
             print("  Nenhuma página processada.")
             continue
 
+        todas_as_linhas.extend(linhas)
+
         caminho_excel = caminho_planilha(caminho_pdf)
         try:
             salvar_excel(linhas, caminho_excel)
@@ -261,6 +470,13 @@ def main():
 
         total += len(linhas)
         ok += sum(1 for linha in linhas if linha["status"] == "OK")
+
+    if todas_as_linhas:
+        try:
+            caminho_cartoes = gerar_planilha_cartoes(todas_as_linhas)
+            print(f"\nPlanilha de cartões gerada: {caminho_cartoes}")
+        except Exception as erro:
+            print(f"\nERRO ao gerar a planilha de cartões: {erro}")
 
     if total == 0:
         print("\nResumo: 0 página(s) | OK: 0 | REVISAR: 0")
