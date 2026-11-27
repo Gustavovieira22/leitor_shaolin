@@ -28,7 +28,8 @@ Leitor Shaolin/
 │   ├── debug/               # imagens de conferência geradas
 │   ├── <nome_do_pdf>_<AAAA-MM-DD>.xlsx  # uma planilha completa por PDF
 │   └── Cartões <Geral|Social> CRM[ - <escola>].xlsx  # planilha consolidada
-├── config.py                # dados da prova para a planilha de cartões
+├── config.py                # valores iniciais dos dados da prova
+├── interface.py             # interface gráfica em CustomTkinter
 ├── main.py                  # Passo 1: leitura do QR Code
 ├── bolhas.py                # Passo 2: detecção e medição das bolhas
 ├── teste_bolhas.py          # teste do Passo 2 em todas as páginas
@@ -58,31 +59,69 @@ interpretador diretamente:
 ```
 
 O projeto usa principalmente `pymupdf`, `opencv-python`, `numpy`,
-`pyzbar` (reserva para a leitura do QR Code) e `openpyxl`. No Windows, o
-`pyzbar` pode exigir a DLL do zbar instalada; o OpenCV é tentado primeiro.
+`pyzbar` (reserva para a leitura do QR Code), `openpyxl` e `customtkinter`
+(interface gráfica). No Windows, o `pyzbar` pode exigir a DLL do zbar
+instalada; o OpenCV é tentado primeiro.
 
 ## Configuração da prova
 
-Antes de executar o pipeline, ajuste `config.py` com os dados da prova:
+Os valores iniciais ficam em `config.py` e também podem ser preenchidos
+diretamente na interface gráfica:
 
 ```python
-qtd_questoes = 20        # 20 ou 40 respostas na planilha de cartões
-tipo_cartao = "G"        # "G" para Geral ou "S" para Social
-data_prova = "27-11-2026"  # DD-MM-AAAA
+qtd_questoes = 20        # qualquer valor de 1 a 40; padrão da interface: 20
+tipo_cartao = ""         # "G" para Geral ou "S" para Social
+data_prova = ""          # DD-MM-AAAA
 nome_escola = ""         # preencha para vestibular escolar; vazio = não escolar
 ```
 
-A data deve estar no formato `DD-MM-AAAA`; ajuste-a para a data real da prova.
+A data deve estar no formato `DD-MM-AAAA`. Na interface, o tipo do cartão e a
+data começam vazios e precisam ser preenchidos; a quantidade já vem com `20`.
+Ao digitar a data, os traços são inseridos automaticamente e o campo aceita no
+máximo 8 dígitos (`DDMMAAAA`). O campo de quantidade aceita apenas números de
+1 a 40, com no máximo 2 caracteres.
+A interface carrega esses valores de `config.py` como ponto de partida e usa o
+que for alterado na tela na execução atual; para tornar uma alteração permanente,
+edite `config.py`.
 Se `nome_escola` estiver preenchido, o sistema considera automaticamente que o
 vestibular é escolar e inclui o colégio no lote e no nome do arquivo. Se o campo
-estiver vazio, considera vestibular não escolar e omite essa parte. A planilha
-completa continua com as 40 colunas de questões; `qtd_questoes` controla quantas
-respostas aparecem na coluna `Respostas` da planilha de cartões.
+estiver vazio, considera vestibular não escolar e omite essa parte; ele é o
+único campo opcional. A planilha completa continua com as 40 colunas de
+questões; `qtd_questoes` controla quantas respostas aparecem na coluna
+`Respostas` da planilha de cartões.
 
-## Como usar
+## Como usar pela interface
+
+Execute:
+
+```powershell
+python interface.py
+```
+
+Na tela:
+
+1. O primeiro PDF da pasta `entrada/` (em ordem alfabética) já aparece
+   selecionado no campo **Arquivo PDF**. Use **Selecionar PDF** para trocar o
+   arquivo; a janela de escolha abre na pasta `entrada/`.
+2. Selecione **Geral** ou **Social**.
+3. Informe a data da prova, por exemplo `27-11-2026`; os traços são inseridos
+   automaticamente.
+4. Confirme a quantidade de questões (já vem com `20`; pode ser qualquer valor
+   de 1 a 40, com no máximo 2 dígitos).
+5. Preencha o nome da escola somente para vestibular escolar.
+6. O botão **Processar** é habilitado quando PDF, tipo, data e quantidade estão
+   válidos.
+7. Acompanhe o andamento na aba **Logs**. Se alguma página tiver QR Code não
+   lido ou quantidade de bolhas diferente de 200, ela aparece na aba
+   **Páginas para revisão**, com arquivo, página, inscrição e motivo.
+
+O processamento roda em segundo plano, sem travar a janela. As planilhas são
+gravadas em `saida/` e as imagens de conferência em `saida/debug/`.
+
+## Como usar pela linha de comando
 
 1. Coloque os PDFs na pasta `entrada/`.
-2. Execute o pipeline completo para gerar o Excel:
+2. Ajuste `config.py` e execute o pipeline completo para gerar o Excel:
 
 ```powershell
 python planilha.py
@@ -142,9 +181,10 @@ saida/Cartões Geral CRM.xlsx
 saida/Cartões Social CRM - Colégio Teste.xlsx
 ```
 
-O sufixo com o colégio só é incluído quando `config.nome_escola` está
-preenchido. Se houver vários PDFs em `entrada/`, todos os cartões são reunidos
-nesse mesmo arquivo, na ordem em que os PDFs e as páginas foram processados.
+O sufixo com o colégio só é incluído quando o nome da escola está preenchido
+(no campo da interface ou em `config.nome_escola`). Se houver vários PDFs em
+`entrada/`, todos os cartões são reunidos nesse mesmo arquivo, na ordem em que
+os PDFs e as páginas foram processados.
 
 ## Formato da planilha
 
@@ -183,8 +223,8 @@ uma alternativa A-E marcada. Cartões que ficam totalmente com `*` são omitidos
 | Coluna | Conteúdo |
 | --- | --- |
 | `Inscrição` | inscrição lida no QR Code |
-| `Respostas` | 20 ou 40 respostas na mesma célula, sem separador (ex.: `DABCBDADCBDAABBCACCC`); questões inválidas ficam com `*` |
-| `Lote de Apuração` | `DD/MM/AAAA - Unificado Geral Prova`, acrescido de ` - <escola>` quando `config.nome_escola` está preenchido |
+| `Respostas` | respostas na mesma célula, sem separador (ex.: `DABCBDADCBDAABBCACCC`); questões inválidas ficam com `*` |
+| `Lote de Apuração` | `DD/MM/AAAA - Unificado Geral Prova`, acrescido de ` - <escola>` quando o nome da escola está preenchido |
 | `Prova` | sempre `1`, para controle interno |
 
 Exemplos de lote:
@@ -194,9 +234,9 @@ Exemplos de lote:
 27/11/2026 - Unificado Social Prova - Colégio Teste
 ```
 
-A quantidade de respostas vem de `config.qtd_questoes` (20 ou 40) e o restante
-das informações vem de `config.tipo_cartao`, `config.data_prova` e
-`config.nome_escola`.
+A quantidade de respostas vem de `config.qtd_questoes` (ou do campo preenchido
+na interface, entre 1 e 40) e o restante das informações vem de
+`config.tipo_cartao`, `config.data_prova` e `config.nome_escola`.
 
 ## Status atual
 
@@ -208,6 +248,7 @@ das informações vem de `config.tipo_cartao`, `config.data_prova` e
 | 2. Detecção e medição das bolhas | `bolhas.py`, `teste_bolhas.py` | Funcionando |
 | 3. Integração e planilha Excel | `planilha.py` | Funcionando |
 | 4. Planilha consolidada de cartões | `planilha.py`, `config.py` | Funcionando |
+| 5. Interface gráfica | `interface.py` | Funcionando |
 
 Validação feita com o PDF de exemplo `entrada/PROVAS TESTE.pdf` (11 páginas):
 
@@ -228,7 +269,7 @@ debug. O `planilha.py` reaproveita `main.ler_qr` e
 
 - Comparação automática com um gabarito ou cálculo de nota.
 - Suporte a outros layouts de cartão além de 4 blocos × 10 × 5.
-- Interface gráfica ou web para operação por usuários não técnicos.
+- Versão web da interface para operação remota.
 
 ### Limitações e observações
 

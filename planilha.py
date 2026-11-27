@@ -9,19 +9,22 @@ Para cada página dos PDFs de entrada/:
 
 Depois de processar todos os PDFs, gera também uma planilha consolidada de
 cartões em saida/Cartões <Geral|Social> CRM[ - <escola>].xlsx, com as colunas
-Inscrição, Respostas, Lote de Apuração e Prova. Os dados da prova são lidos de
-config.py; cartões sem nenhuma alternativa marcada não entram nessa planilha.
+Inscrição, Respostas, Lote de Apuração e Prova. Os dados da prova podem vir de
+config.py ou dos parâmetros passados por processar_pdfs; cartões sem nenhuma
+alternativa marcada não entram nessa planilha.
 
 Cada PDF gera sua própria planilha completa, nomeada com o nome do arquivo
 lido e a data do dia da execução.
 
 Uso:
     python planilha.py [caminho_do_pdf]
+    python interface.py
 """
 
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from typing import Callable
 
 import cv2
 import pymupdf
@@ -88,17 +91,27 @@ def ler_qr_da_pagina(caminho_pdf, numero_pagina):
     return ler_qr_do_main(imagem_cinza)
 
 
-def processar_pagina(caminho_pdf, numero_pagina, pasta_debug=None):
+def processar_pagina(
+    caminho_pdf,
+    numero_pagina,
+    pasta_debug=None,
+    log: Callable[[str], None] | None = print,
+):
     """Lê o QR e as bolhas de uma página e devolve uma linha do Excel.
 
-    pasta_debug deve ser a pasta exclusiva do PDF, criada uma vez em main();
-    quando não é informada, bolhas.analisar_pagina cria uma pasta própria.
+    pasta_debug deve ser a pasta exclusiva do PDF, criada uma vez em
+    processar_pdf(); quando não é informada, bolhas.analisar_pagina cria uma
+    pasta própria. `log` recebe as mensagens de andamento (a interface gráfica
+    usa um callback que envia o texto para a tela).
     """
+    registrar = log or (lambda _mensagem: None)
+    motivos = []
     inscricao = None
     try:
         inscricao = ler_qr_da_pagina(caminho_pdf, numero_pagina)
     except Exception as erro:
-        print(f"  AVISO: falha ao ler o QR Code: {erro}")
+        motivos.append("falha ao ler o QR Code")
+        registrar(f"  AVISO: falha ao ler o QR Code: {erro}")
 
     respostas = ["*"] * TOTAL_QUESTOES
     quantidade_bolhas = 0
@@ -118,14 +131,20 @@ def processar_pagina(caminho_pdf, numero_pagina, pasta_debug=None):
             if 0 <= indice < TOTAL_QUESTOES:
                 respostas[indice] = classificar_questao(item)
     except Exception as erro:
-        print(f"  AVISO: falha ao analisar as bolhas: {erro}")
+        motivos.append("falha ao analisar as bolhas")
+        registrar(f"  AVISO: falha ao analisar as bolhas: {erro}")
+
+    if not inscricao:
+        motivos.append("QR Code não lido")
+    if quantidade_bolhas != TOTAL_BOLHAS:
+        motivos.append(f"{quantidade_bolhas}/{TOTAL_BOLHAS} bolhas detectadas")
 
     status = (
         "OK"
         if inscricao and quantidade_bolhas == TOTAL_BOLHAS
         else "REVISAR"
     )
-    print(
+    registrar(
         f"  página {numero_pagina}: {inscricao or 'QR NÃO LIDO'} | "
         f"{quantidade_bolhas} bolha(s) | {status}"
     )
@@ -136,6 +155,7 @@ def processar_pagina(caminho_pdf, numero_pagina, pasta_debug=None):
         "arquivo": Path(caminho_pdf).name,
         "pagina": numero_pagina,
         "status": status,
+        "motivo": "; ".join(dict.fromkeys(motivos)),
     }
 
 
@@ -199,17 +219,24 @@ def salvar_excel(linhas, caminho):
 # ---------------------------------------------------------------------------
 
 def validar_qtd_questoes(qtd_questoes=None):
-    """Valida e devolve a quantidade de questões da coluna Respostas."""
+    """Valida e devolve a quantidade de questões da coluna Respostas.
+
+    O cartão possui 40 questões; por isso a quantidade pode variar de 1 a 40.
+    """
     if qtd_questoes is None:
         qtd_questoes = config.qtd_questoes
 
     try:
         quantidade = int(qtd_questoes)
     except (TypeError, ValueError) as erro:
-        raise ValueError("config.qtd_questoes deve ser 20 ou 40.") from erro
+        raise ValueError(
+            f"A quantidade de questões deve ser um número entre 1 e {TOTAL_QUESTOES}."
+        ) from erro
 
-    if quantidade not in (20, TOTAL_QUESTOES):
-        raise ValueError("config.qtd_questoes deve ser 20 ou 40.")
+    if not 1 <= quantidade <= TOTAL_QUESTOES:
+        raise ValueError(
+            f"A quantidade de questões deve ser um número entre 1 e {TOTAL_QUESTOES}."
+        )
     return quantidade
 
 
@@ -241,7 +268,7 @@ def formatar_data_prova(data_prova=None):
             return datetime.strptime(texto, formato).strftime("%d/%m/%Y")
         except ValueError:
             continue
-    raise ValueError("config.data_prova deve estar no formato DD-MM-AAAA.")
+    raise ValueError("A data da prova deve estar no formato DD-MM-AAAA.")
 
 
 def obter_nome_escola(nome_escola=None):
@@ -420,69 +447,175 @@ def contar_paginas(caminho_pdf):
         return documento.page_count
 
 
-def main():
-    """Processa os PDFs e gera as planilhas completa e de cartões em saida/."""
-    total = 0
-    ok = 0
-    todas_as_linhas = []
+def _log(log, mensagem):
+    """Envia uma mensagem ao callback de log, quando houver um."""
+    if log is not None:
+        log(mensagem)
 
-    for caminho_pdf in obter_pdfs():
-        print(f"\nProcessando {caminho_pdf.name}")
-        try:
-            total_paginas = contar_paginas(caminho_pdf)
-        except Exception as erro:
-            print(f"  ERRO: não foi possível abrir o PDF: {erro}")
-            continue
 
+def processar_pdf(
+    caminho_pdf,
+    *,
+    log: Callable[[str], None] | None = print,
+):
+    """Processa um único PDF e gera a planilha completa.
+
+    Retorna um dicionário com as linhas, o resumo e os caminhos gerados. O
+    processamento de cartões é feito por ``processar_pdfs`` depois que todas as
+    linhas forem reunidas.
+    """
+    caminho_pdf = Path(caminho_pdf)
+    erros = []
+    linhas = []
+    pasta_debug = None
+    caminho_excel = None
+
+    _log(log, f"\nProcessando {caminho_pdf.name}")
+    try:
+        total_paginas = contar_paginas(caminho_pdf)
+    except Exception as erro:
+        mensagem = f"  ERRO: não foi possível abrir o PDF: {erro}"
+        _log(log, mensagem)
+        return {
+            "arquivo": caminho_pdf.name,
+            "linhas": linhas,
+            "total_paginas": 0,
+            "total": 0,
+            "ok": 0,
+            "revisar": 0,
+            "caminho_excel": None,
+            "pasta_debug": None,
+            "erros": [mensagem],
+        }
+
+    try:
         pasta_debug = criar_pasta_debug(caminho_pdf)
-        print(f"  Imagens de debug: {pasta_debug}")
+        _log(log, f"  Imagens de debug: {pasta_debug}")
+    except Exception as erro:
+        mensagem = f"  AVISO: não foi possível criar a pasta de debug: {erro}"
+        _log(log, mensagem)
+        erros.append(mensagem)
 
-        linhas = []
-        for numero_pagina in range(1, total_paginas + 1):
-            try:
-                linha = processar_pagina(
-                    caminho_pdf, numero_pagina, pasta_debug=pasta_debug
-                )
-            except Exception as erro:
-                # Uma página com problema não interrompe as demais.
-                print(f"  ERRO: página {numero_pagina}: {erro}")
-                linha = {
-                    "inscricao": "",
-                    "respostas": ["*"] * TOTAL_QUESTOES,
-                    "arquivo": caminho_pdf.name,
-                    "pagina": numero_pagina,
-                    "status": "REVISAR",
-                }
-            linhas.append(linha)
+    for numero_pagina in range(1, total_paginas + 1):
+        try:
+            linha = processar_pagina(
+                caminho_pdf,
+                numero_pagina,
+                pasta_debug=pasta_debug,
+                log=log,
+            )
+        except Exception as erro:
+            # Uma página com problema não interrompe as demais.
+            mensagem = f"  ERRO: página {numero_pagina}: {erro}"
+            _log(log, mensagem)
+            erros.append(mensagem)
+            linha = {
+                "inscricao": "",
+                "respostas": ["*"] * TOTAL_QUESTOES,
+                "arquivo": caminho_pdf.name,
+                "pagina": numero_pagina,
+                "status": "REVISAR",
+                "motivo": f"erro na página: {erro}",
+            }
+        linhas.append(linha)
 
-        if not linhas:
-            print("  Nenhuma página processada.")
-            continue
-
-        todas_as_linhas.extend(linhas)
-
+    if not linhas:
+        _log(log, "  Nenhuma página processada.")
+    else:
         caminho_excel = caminho_planilha(caminho_pdf)
         try:
             salvar_excel(linhas, caminho_excel)
-            print(f"\nPlanilha gerada: {caminho_excel}")
+            _log(log, f"\nPlanilha gerada: {caminho_excel}")
         except Exception as erro:
-            print(f"\nERRO ao salvar a planilha: {erro}")
+            mensagem = f"\nERRO ao salvar a planilha: {erro}"
+            _log(log, mensagem)
+            erros.append(mensagem)
+            caminho_excel = None
 
-        total += len(linhas)
-        ok += sum(1 for linha in linhas if linha["status"] == "OK")
+    ok = sum(1 for linha in linhas if linha["status"] == "OK")
+    return {
+        "arquivo": caminho_pdf.name,
+        "linhas": linhas,
+        "total_paginas": total_paginas,
+        "total": len(linhas),
+        "ok": ok,
+        "revisar": len(linhas) - ok,
+        "caminho_excel": caminho_excel,
+        "pasta_debug": str(pasta_debug) if pasta_debug else None,
+        "erros": erros,
+    }
 
+
+def processar_pdfs(
+    caminhos_pdf,
+    *,
+    qtd_questoes=None,
+    tipo_cartao=None,
+    data_prova=None,
+    nome_escola=None,
+    log: Callable[[str], None] | None = print,
+):
+    """Processa um ou mais PDFs e gera as planilhas completa e de cartões.
+
+    Este é o ponto de entrada compartilhado entre a linha de comando e a
+    interface gráfica. Os parâmetros de configuração são explícitos para que a
+    interface possa usar os valores preenchidos na tela sem alterar config.py.
+    """
+    resultados = []
+    todas_as_linhas = []
+    erros = []
+
+    for caminho_pdf in caminhos_pdf:
+        resultado = processar_pdf(caminho_pdf, log=log)
+        resultados.append(resultado)
+        todas_as_linhas.extend(resultado["linhas"])
+        erros.extend(resultado.get("erros", []))
+
+    caminho_cartoes = None
     if todas_as_linhas:
         try:
-            caminho_cartoes = gerar_planilha_cartoes(todas_as_linhas)
-            print(f"\nPlanilha de cartões gerada: {caminho_cartoes}")
+            caminho_cartoes = gerar_planilha_cartoes(
+                todas_as_linhas,
+                qtd_questoes=qtd_questoes,
+                tipo_cartao=tipo_cartao,
+                data_prova=data_prova,
+                nome_escola=nome_escola,
+            )
+            if caminho_cartoes:
+                _log(log, f"\nPlanilha de cartões gerada: {caminho_cartoes}")
         except Exception as erro:
-            print(f"\nERRO ao gerar a planilha de cartões: {erro}")
+            mensagem = f"\nERRO ao gerar a planilha de cartões: {erro}"
+            _log(log, mensagem)
+            erros.append(mensagem)
+
+    total = len(todas_as_linhas)
+    ok = sum(1 for linha in todas_as_linhas if linha["status"] == "OK")
+    revisar = [linha for linha in todas_as_linhas if linha["status"] == "REVISAR"]
 
     if total == 0:
-        print("\nResumo: 0 página(s) | OK: 0 | REVISAR: 0")
-        return
+        _log(log, "\nResumo: 0 página(s) | OK: 0 | REVISAR: 0")
+    else:
+        _log(log, f"Resumo: {total} página(s) | OK: {ok} | REVISAR: {total - ok}")
 
-    print(f"Resumo: {total} página(s) | OK: {ok} | REVISAR: {total - ok}")
+    return {
+        "resultados": resultados,
+        "linhas": todas_as_linhas,
+        "revisar": revisar,
+        "total": total,
+        "ok": ok,
+        "caminho_cartoes": caminho_cartoes,
+        "caminhos_excel": [
+            resultado["caminho_excel"]
+            for resultado in resultados
+            if resultado.get("caminho_excel")
+        ],
+        "erros": erros,
+    }
+
+
+def main():
+    """Processa os PDFs e gera as planilhas completa e de cartões em saida/."""
+    processar_pdfs(obter_pdfs())
 
 
 if __name__ == "__main__":
