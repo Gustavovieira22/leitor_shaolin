@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+entrada/*
+saida/*
+!entrada/.gitkeep
+!saida/.gitkeep
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
